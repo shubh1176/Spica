@@ -1,0 +1,13 @@
+streamlit>=1.28.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+Pillow>=10.0.0
+
+# OCR libraries (install at least one):
+# Option 1: EasyOCR (recommended, but requires internet for first-time model download)
+# easyocr>=1.7.0
+
+# Option 2: Pytesseract (requires Tesseract OCR engine to be installed separately)
+# pytesseract>=0.3.10
+# Install Tesseract: https://github.com/tesseract-ocr/tesseract
+
