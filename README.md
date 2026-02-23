@@ -1,123 +1,69 @@
-# Document Scanner with Perspective Correction
+# Spica Mini GHSE – Trip-Planning Engine
 
-A Streamlit web application that automatically detects document edges, corrects perspective distortion, and enhances images to create clean scanned documents from photos.
+Picks 2–3 places from a JSON input, decides the order to visit them, and gives a short reason for each step. No external APIs; distance via Haversine, travel time from a fixed walking speed.
 
-## Features
-
-- **Automatic Edge Detection**: Uses Canny edge detection to identify document boundaries
-- **Perspective Correction**: Automatically corrects perspective distortion to get a top-down view
-- **Image Enhancement**: Multiple enhancement modes:
-  - Adaptive Threshold (Black & White) - Creates a clean document scan appearance
-  - Grayscale Only - Preserves grayscale tones
-  - Color Preserved - Maintains original colors
-- **Easy to Use**: Simple drag-and-drop interface
-- **Download Results**: Save your scanned documents with one click
-
-## Installation
-
-1. Clone or download this repository
-2. Install the required dependencies:
+## How to run
 
 ```bash
-pip install -r requirements.txt
+# use sample input, print result
+python main.py
+
+# your own input file
+python main.py path/to/input.json
+
+# save result to a file
+python main.py path/to/input.json path/to/output.json
 ```
 
-## Usage
+## Input and output
 
-1. Run the Streamlit app:
+- **Input:** JSON with `user` (lat, lng, time_available_minutes, preferences, avoid, start_time) and `places` (id, name, type, lat, lng, avg_duration_minutes, crowd_level, open_from, open_to).
+- **Output:** `sequence` (list of place IDs in order), `total_time_minutes`, `explanation` (one short reason per place).
 
-```bash
-streamlit run app.py
-```
+## Project layout
 
-2. Open your browser and navigate to the URL shown (typically `http://localhost:8501`)
-3. Upload an image containing a document (receipt, paper, whiteboard, etc.)
-4. Click "Scan Document" to process the image
-5. Download the scanned result
+- `main.py` – reads JSON, runs engine, prints or writes result
+- `spica_engine/engine.py` – filter → score → sequence → explain
+- `spica_engine/constraints.py` – open hours, avoid, time budget checks
+- `spica_engine/distance.py` – haversine distance and travel time
+- `spica_engine/explain.py` – builds the explanation text for each place
+- `sample_input.json` – example input
 
-## How It Works
+## Required Explanation (README or comments)
 
-### Image Processing Pipeline
+### 1. constraints which mattered most in decision-making and why?
 
-1. **Edge Detection**
-   - Converts image to grayscale
-   - Applies Gaussian blur to reduce noise
-   - Uses Canny edge detection algorithm
-   - Dilates edges to close gaps
+- **Time budget** – We only keep places where travel time + visit duration fits in `time_available_minutes`. So time is a hard filter first, then we use it again when we add up the full sequence (user → place1 → place2 → …). If a sequence goes over the budget we drop it.
+- **Open hours** – A place has to be open at some point during the user’s window (from `start_time` to start_time + time_available). We only check overlap, not that we’d actually reach it before it closes. Still, it mattered because we don’t want to suggest places that are closed the whole time.
+- **Avoid** – If the user says avoid "crowded", we skip any place with `crowd_level: "high"`. So avoid is a hard filter and we never recommend something they said to avoid.
+- **Preferences** – We use them as soft scoring: e.g. coffee → boost cafe, walk → boost park, quiet → boost low-crowd. They don’t remove places but they decide which 2–3 we pick and in what order when we compare permutations.
+- **Distance** – Closer places get a bit more score, so we tend to get shorter travel. We don’t minimise distance alone but it’s part of what makes a sequence “good”.
 
-2. **Document Contour Detection**
-   - Finds all contours in the edge-detected image
-   - Filters contours by area (keeps large ones, >10% of image area)
-   - Approximates contours to polygons
-   - Identifies the largest 4-point contour (assumed to be the document)
+### 2. constraints I intentionally ignore or simplified
 
-3. **Perspective Correction**
-   - Orders the 4 corner points consistently (top-left, top-right, bottom-right, bottom-left)
-   - Calculates source and destination points for perspective transform
-   - Applies perspective transformation using OpenCV's `getPerspectiveTransform()` and `warpPerspective()`
+- **Exact timing per place** – We don’t check that when you visit in order, each place is still open when you’d get there. E.g. we might put a place that closes at 19:00 last and never check if you’d reach it before 19:00. We only check that the place’s open window overlaps the overall trip window.
+- **travel** – We assume walking at 5 km/h and use straight-line (haversine) distance. No roads, traffic, or other transport.
+- **here is what preferences mean** – We only map "coffee" → cafe and "walk" → park. We don’t handle other types or extra tags.
+- **here is what avoid means** – We only implemented "crowded" → exclude high crowd. Other avoid words are ignored.
 
-4. **Image Enhancement**
-   - Applies bilateral filtering to reduce noise while preserving edges
-   - Uses adaptive thresholding for crisp black and white output (in adaptive threshold mode)
-   - Preserves grayscale or color based on selected mode
+### 3. what would break if the number of places doubled?
 
-## Tips for Best Results
+- **Speed** – We take the top 6 places by score and try all permutations of 2 and 3. So with 12 places we still only look at 6. If we increased that (e.g. top 10), we’d have way more permutations (e.g. 10×9×8 for 3 places) and the program would get slower. If we tried every subset and every order over all places, doubling places would make that blow up and we’d need a different approach (e.g. greedy, or cap how many we consider).
+- **places getting picked** – With more places, more can pass the filters. The “top 6” could change, so the final sequence could change even for the same user, but the logic itself wouldn’t break.
+- **Deterministic** – We always tie-break by place ID, so same input still gives same output.
 
-- **Lighting**: Ensure good, even lighting on the document
-- **Contrast**: The document should contrast well with the background
-- **Edges**: Make sure all four corners of the document are visible
-- **Angle**: Works best when the document is captured at a slight angle (not perfectly flat)
-- **Focus**: Keep the document in focus for better edge detection
+### 4. Approach for a friend group instead of a single user?
 
-## Technical Details
+- **Preferences** – We’d need a rule for combining them: e.g. merge everyone’s preferences, or require a place to match at least N people, or make sure nobody strongly dislikes it. That would replace the single `user.preferences` in scoring.
+- **Avoid** – Same idea: e.g. skip a place if any friend has it in avoid, or if it’s crowded and anyone avoids crowded.
+- **Time** – Could use one shared time budget or the minimum across the group. Maybe add “person X has to leave by …” later.
+- **Rest of the pipeline** – Filter → score → sequence → explain could stay the same; we’d just feed in combined or multi-user inputs. The explanation could say something like “chosen to balance coffee and quiet” when it’s a compromise.
 
-- **Edge Detection**: Canny algorithm with thresholds (50, 150)
-- **Contour Filtering**: Keeps contours with area > 10% of image area
-- **Contour Approximation**: Uses epsilon = 0.02 * perimeter
-- **Enhancement**: Adaptive thresholding with Gaussian method (block size: 11, C: 2)
+## Optional extension (no code required)
 
-## Requirements
+If this were in a mobile app (e.g. React Native):
 
-- Python 3.7+
-- streamlit >= 1.28.0
-- opencv-python >= 4.8.0
-- numpy >= 1.24.0
-- Pillow >= 10.0.0
-
-### OCR Library (Required for Live Video OCR feature)
-
-You need to install **at least one** OCR library:
-
-**Option 1: EasyOCR (Recommended)**
-```bash
-pip install easyocr
-```
-- On first run, EasyOCR will download language models automatically (~500MB)
-- This may take a few minutes but only happens once
-- Requires internet connection for initial setup
-
-**Option 2: Pytesseract (Alternative)**
-```bash
-pip install pytesseract
-```
-- Also requires Tesseract OCR engine to be installed on your system
-- Download Tesseract: https://github.com/tesseract-ocr/tesseract
-- On macOS: `brew install tesseract`
-- On Ubuntu: `sudo apt-get install tesseract-ocr`
-- On Windows: Download installer from the Tesseract GitHub page
-
-**Note**: The Document Scanner feature works without any OCR library. Only the Live Video OCR tab requires an OCR library.
-
-## Supported Image Formats
-
-- JPEG (.jpg, .jpeg)
-- PNG (.png)
-
-## Error Handling
-
-If the document edges cannot be detected, the app will display a helpful error message with tips for improving the image quality.
-
-## License
-
-This project is open source and available for educational and personal use.
+- **Where:** Server. App sends user + places, gets back the plan. Keeps logic updatable without app releases.
+- **API:** POST `/plan` with `{ user, places }`, response `{ sequence, total_time_minutes, explanation }`.
+- **Constraints:** Keep latency low (small candidate set, cache if needed). Offline: simple fallback (e.g. pick by distance). Errors: 4xx when no valid plan, 5xx with retry. Stateless: re-request when user changes anything.
 

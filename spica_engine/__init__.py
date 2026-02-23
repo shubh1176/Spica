@@ -1,0 +1,1 @@
+# spica trip planner package
